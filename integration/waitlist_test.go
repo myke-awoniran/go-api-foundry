@@ -37,6 +37,10 @@ func (suite *WaitlistAPITestSuite) SetupSuite() {
 	err = suite.db.AutoMigrate(&models.WaitlistEntry{})
 	suite.Require().NoError(err)
 
+	// Migrate ledger models too, since core domain now mounts ledger controller.
+	err = suite.db.AutoMigrate(&models.Account{}, &models.Transaction{}, &models.LedgerEntry{}, &models.IdempotencyRecord{})
+	suite.Require().NoError(err)
+
 	suite.logger = log.NewLoggerWithJSONOutput()
 
 	suite.appConfig = &config.ApplicationConfig{

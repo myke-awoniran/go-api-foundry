@@ -7,6 +7,37 @@ This is a Go backend API starter template: Gin + PostgreSQL (GORM) + optional Re
 - Production checklist: [docs/production-checklist.md](docs/production-checklist.md)
 - Reference implementation (for onboarding): [domain/waitlist/](domain/waitlist/) (`/v1/waitlist`)
 
+## Ledger API (Challenge)
+
+This repo also includes a small, correctness-first **double-entry ledger** domain.
+
+- Design notes: [docs/LEDGER.md](docs/LEDGER.md)
+
+**Money representation:** `amount` is `int64` in minor units (e.g. cents). No floats.
+
+### Endpoints
+
+- `POST /v1/ledger/accounts` – create a user account
+- `GET  /v1/ledger/accounts/:id/balance?currency=USD` – derived balance from entries
+- `POST /v1/ledger/deposits` – credit an account (**requires** `Idempotency-Key` header)
+- `POST /v1/ledger/withdrawals` – debit an account (**requires** `Idempotency-Key` header)
+- `POST /v1/ledger/transfers` – move funds between accounts (**requires** `Idempotency-Key` header)
+- `GET  /v1/ledger/transactions/:id` – transaction + entries
+- `GET  /v1/ledger/accounts/:id/transactions?limit=50&offset=0` – account history
+
+### Example
+
+```bash
+curl -s -X POST http://localhost:8080/v1/ledger/accounts \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Alice"}'
+
+curl -s -X POST http://localhost:8080/v1/ledger/deposits \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: dep-001' \
+  -d '{"account_id":"<ACCOUNT_ID>","amount":1000,"currency":"USD"}'
+```
+
 ## License
 
 Apache-2.0. See [LICENCE](LICENCE) and [NOTICE](NOTICE).
