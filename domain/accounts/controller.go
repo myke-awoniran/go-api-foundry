@@ -47,24 +47,6 @@ func createAccountHandler(service AccountService) router.HandlerFunction {
 	}
 }
 
-func depositFundsHandler(service AccountService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
-		return nil
-	}
-}
-
-func withdrawFundsHandler(service AccountService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
-		return nil
-	}
-}
-
-func createTransferHandler(service AccountService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
-		return nil
-	}
-}
-
 func getBalanceHandler(service AccountService) router.HandlerFunction {
 	return func(rc *router.RequestContext) *router.ServiceResult {
 		return nil
