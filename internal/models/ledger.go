@@ -100,18 +100,21 @@ type Transaction struct {
 	ID             string    `gorm:"primaryKey;type:text"`
 	Reference      string    `gorm:"type:text;index"`
 	EntryType      EntryType `gorm:"not null;type:text"`
+	AssetID        string    `gorm:"not null;type:text"`
 	ClerkType      ClerkType `gorm:"not null;type:text"`
 	Amount         int64     `gorm:"not null"`
 	Fee            int64     `gorm:"not null"`
 	Provider       string    `gorm:"not null;type:text"` /// in case of external transactions, this field can be used to track the provider (e.g., "Stripe", "PayPal")
 	Network        string    `gorm:"not null;type:text"` /// in blockchain transactions, this can be used to track the network (e.g., "Ethereum", "Bitcoin")
-	Currency       string    `gorm:"not null;type:text"`
 	IdempotencyKey string    `gorm:"type:text;index"`
 	AccountID      string    `gorm:"not null;type:text"`
 	CreatedAt      time.Time `gorm:"not null"`
 }
 
 // Ledger Entry is immutable once logged.
+// AvailableBalance and PendingBalance are immutable snapshots.
+// They MUST be calculated inside the same transaction as entry insertion.
+// They MUST NEVER be updated after insertion.
 type LedgerEntry struct {
 	ID               uint64    `gorm:"primaryKey;autoIncrement"`
 	TransactionID    string    `gorm:"not null;type:text;index"`
@@ -120,8 +123,8 @@ type LedgerEntry struct {
 	ClerkType        ClerkType `gorm:"not null;type:text"`
 	AvailableDelta   int64     `gorm:"not null"`
 	PendingDelta     int64     `gorm:"not null"`
-	AvailableBalance int64     `gorm:"not null"`
-	PendingBalance   int64     `gorm:"not null"`
+	AvailableBalance int64     `gorm:"not null"` // Note: this is not mutable. it's to show the balance after the changes has occurred
+	PendingBalance   int64     `gorm:"not null"` // same thing here... this is to show the pending balance after the changes has occurred
 	Currency         string    `gorm:"not null;type:text"`
 	CreatedAt        time.Time `gorm:"not null"`
 }
