@@ -35,7 +35,9 @@ func NewDatabase(logger *log.Logger, cfg *DBConfig) (*gorm.DB, error) {
 		return db, err
 	}
 
-	gdb, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	gdb, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		PrepareStmt: true,
+	})
 	if err != nil {
 		logger.Error("Failed to connect to database", "error", err)
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
@@ -46,6 +48,11 @@ func NewDatabase(logger *log.Logger, cfg *DBConfig) (*gorm.DB, error) {
 		logger.Error("Failed to get database instance", "error", err)
 		return nil, fmt.Errorf("failed to get database instance: %w", err)
 	}
+
+	// this is essential to prevent race conditions
+	gdb.Callback().Create().Before("gorm:begin_transaction").Register("set_isolation_level", func(d *gorm.DB) {
+		gdb.Exec("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+	})
 
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
