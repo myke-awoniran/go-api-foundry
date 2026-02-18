@@ -16,7 +16,6 @@ const (
 type Account struct {
 	gorm.Model
 	AccountUUID uuid.UUID   `gorm:"type:uuid;unique;index;not null" json:"account_id"`
-	Balance     float64     `gorm:"not null;default:0" json:"balance"`
 	Type        AccountType `gorm:"type:varchar(50);not null" json:"account_type"`
 }
 
