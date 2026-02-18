@@ -5,6 +5,7 @@ import (
 
 	"github.com/akeren/go-api-foundry/config/router"
 	"github.com/akeren/go-api-foundry/internal/log"
+	apperrors "github.com/akeren/go-api-foundry/pkg/errors"
 	"github.com/akeren/go-api-foundry/pkg/ratelimit"
 	"gorm.io/gorm"
 )
@@ -24,7 +25,8 @@ func NewAccountController(
 			accountCreationLimiter := createAccountCreationLimiter()
 
 			rs.AddPostHandler(c, accountCreationLimiter, "", createAccountHandler(service))
-			rs.AddGetHandler(c, nil, "/:num/balance", getBalanceHandler(service))
+			rs.AddGetHandler(c, nil, "/:uuid", getAccountHandler(service))
+			rs.AddGetHandler(c, nil, "/:uuid/balance", getBalanceHandler(service))
 		},
 	)
 }
@@ -42,13 +44,56 @@ func createAccountCreationLimiter() ratelimit.RateLimiter {
 }
 
 func createAccountHandler(service AccountService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
-		return nil
+	return func(ctx *router.RequestContext) *router.ServiceResult {
+		logger := router.GetLogger(ctx)
+
+		var req CreateAccountRequest
+
+		if err := ctx.ShouldBindJSON(&req); err != nil {
+			logger.Error("Failed to bind request", "error", err)
+
+			validationErrors := apperrors.FormatValidationErrors(err, &req)
+			if len(validationErrors) > 0 {
+				return router.BadRequestResult("Invalid request payload", validationErrors)
+			}
+
+			return router.BadRequestResult("Invalid request body", nil)
+		}
+
+		response, err := service.CreateAccount(ctx.Request.Context(), &req)
+		if err != nil {
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+		return router.CreatedResult(response, "account created")
+	}
+}
+
+func getAccountHandler(service AccountService) router.HandlerFunction {
+	return func(ctx *router.RequestContext) *router.ServiceResult {
+		accountUUID, errResult := router.ParseUUIDParam(ctx, "uuid")
+		if errResult != nil {
+			return errResult
+		}
+
+		account, err := service.GetAccount(ctx.Request.Context(), accountUUID)
+		if err != nil {
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+
+		return router.OKResult(account, "account fetched")
 	}
 }
 
 func getBalanceHandler(service AccountService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
-		return nil
+	return func(ctx *router.RequestContext) *router.ServiceResult {
+		return router.OKResult(map[string]string{}, "account balance fetched")
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"strings"
@@ -26,6 +27,8 @@ func main() {
 			break
 		}
 	}
+
+	fmt.Printf("THE VALUE OF AUTOMIGRATE IS %t", autoMigrate)
 
 	appConfig, err := config.LoadApplicationConfiguration(logger, autoMigrate)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/akeren/go-api-foundry/internal/log"
+	"github.com/google/uuid"
 )
 
 func GetLogger(ctx *RequestContext) *log.Logger {
@@ -102,4 +103,18 @@ func ParseIDParam(ctx *RequestContext, paramName string) (uint, *ServiceResult) 
 	}
 
 	return uint(id), nil
+}
+
+func ParseUUIDParam(ctx *RequestContext, paramName string) (uuid.UUID, *ServiceResult) {
+	logger := GetLogger(ctx)
+
+	uuidParam := ctx.Param(paramName)
+	id, err := uuid.Parse(uuidParam)
+
+	if err != nil {
+		logger.Error("Invalid UUID parameter", "param", paramName, "value", uuidParam, "error", err)
+		return uuid.Nil, BadRequestResult("invalid UUID parameter", nil)
+	}
+
+	return id, nil
 }
