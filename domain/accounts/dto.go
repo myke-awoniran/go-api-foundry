@@ -29,7 +29,7 @@ func ToAccountModel(req *CreateAccountRequest) *models.Account {
 
 func ToAccountResponse(model *models.Account) *AccountResponse {
 	return &AccountResponse{
-		AccountUUID: model.AccountUUID,
+		AccountUUID: model.ID,
 		AccountType: model.Type,
 	}
 }

@@ -3,7 +3,6 @@ package ledger
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/akeren/go-api-foundry/internal/models"
@@ -13,7 +12,8 @@ import (
 )
 
 type LedgerEntryRepository interface {
-	// CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries []models.LedgerEntry) error
+	BeginTrx(ctx context.Context) *gorm.DB
+	CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error
 	// CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
 	// GetLedgerEntriesByTransaction(ctx context.Context, txID uuid.UUID) ([]models.LedgerEntry, error)
 	// GetLedgerEntriesByAccount(ctx context.Context, accountID uuid.UUID, limit, offset int) ([]models.LedgerEntry, error)
@@ -27,7 +27,44 @@ func NewLedgerEntryRepository(db *gorm.DB) LedgerEntryRepository {
 	return &ledgerEntryRepository{db: db}
 }
 
+func (repo *ledgerEntryRepository) BeginTrx(ctx context.Context) *gorm.DB {
+	return repo.db.WithContext(ctx).Begin()
+}
+
+func (repo *ledgerEntryRepository) CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error {
+	if len(*entries) == 0 {
+		return apperrors.NewForbiddenError("No entries to create", nil)
+	}
+
+	var totalCredits, totalDebits float64
+
+	for _, entry := range *entries {
+		amount := entry.Amount
+		if amount < 0 {
+			return apperrors.NewInvalidRequestError("An entry has a negative amount", nil)
+		}
+
+		switch entry.EntryType {
+		case models.LedgerEntryTypeCredit:
+			totalCredits += amount
+		case models.LedgerEntryTypeDebit:
+			totalDebits += amount
+		}
+	}
+
+	if totalCredits != totalDebits {
+		return apperrors.NewConflictError("Total credits and debits do not match", nil)
+	}
+
+	if err := tx.WithContext(ctx).Create(entries).Error; err != nil {
+		return apperrors.NewDatabaseError("Failed to save entries", err)
+	}
+
+	return nil
+}
+
 type TransactionRepository interface {
+	BeginTrx(ctx context.Context) *gorm.DB
 	CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
 	CreateTransaction(ctx context.Context, transaction *models.Transaction) (*models.Transaction, error)
 	FindTransactionByUUID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error)
@@ -42,7 +79,7 @@ func NewTransactionRepository(db *gorm.DB) TransactionRepository {
 	return &transactionRepository{db: db}
 }
 
-func (repo *transactionRepository) BeginTx(ctx context.Context) *gorm.DB {
+func (repo *transactionRepository) BeginTrx(ctx context.Context) *gorm.DB {
 	return repo.db.WithContext(ctx).Begin()
 }
 
@@ -94,7 +131,7 @@ func (repo *transactionRepository) FindTransactionByIdempotencyKey(ctx context.C
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, apperrors.NewNotFoundError("transaction not found", err)
 		}
-		return nil, fmt.Errorf("failed to get transaction: %w", err)
+		return nil, apperrors.NewDatabaseError("failed to get transaction", err)
 	}
 
 	return &transaction, nil

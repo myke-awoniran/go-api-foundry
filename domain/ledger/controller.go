@@ -62,12 +62,60 @@ func depositFundsHandler(service LedgerService) router.HandlerFunction {
 
 func transferFundsHandler(service LedgerService) router.HandlerFunction {
 	return func(ctx *router.RequestContext) *router.ServiceResult {
-		return nil
+		logger := router.GetLogger(ctx)
+
+		var req TransferRequest
+
+		if err := ctx.ShouldBindJSON(&req); err != nil {
+			logger.Error("Failed to bind request", "error", err)
+
+			validationErrors := apperrors.FormatValidationErrors(err, &req)
+			if len(validationErrors) > 0 {
+				return router.BadRequestResult("Invalid request payload", validationErrors)
+			}
+
+			return router.BadRequestResult("Invalid request body", nil)
+		}
+
+		response, err := service.Transfer(ctx.Request.Context(), &req)
+		if err != nil {
+			logger.Error("failed to transfer funds", "error", err)
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+		return router.OKResult(response, "transfer completed")
 	}
 }
 
 func withdrawFundsHandler(service LedgerService) router.HandlerFunction {
 	return func(ctx *router.RequestContext) *router.ServiceResult {
-		return nil
+		logger := router.GetLogger(ctx)
+
+		var req WithdrawalRequest
+
+		if err := ctx.ShouldBindJSON(&req); err != nil {
+			logger.Error("Failed to bind request", "error", err)
+
+			validationErrors := apperrors.FormatValidationErrors(err, &req)
+			if len(validationErrors) > 0 {
+				return router.BadRequestResult("Invalid request payload", validationErrors)
+			}
+
+			return router.BadRequestResult("Invalid request body", nil)
+		}
+
+		response, err := service.Withdraw(ctx.Request.Context(), &req)
+		if err != nil {
+			logger.Error("failed to withdraw funds", "error", err)
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+		return router.OKResult(response, "withdrawal completed")
 	}
 }

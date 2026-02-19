@@ -34,7 +34,7 @@ func (repo *accountRepository) CreateAccount(ctx context.Context, account *model
 func (repo *accountRepository) FindAccountByUUID(ctx context.Context, accountUUID uuid.UUID) (*models.Account, error) {
 	var account models.Account
 
-	if err := repo.db.WithContext(ctx).Where("account_uuid = ?", accountUUID).First(&account).Error; err != nil {
+	if err := repo.db.WithContext(ctx).First(&account, accountUUID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, apperrors.NewNotFoundError("account not found", err)
 		}

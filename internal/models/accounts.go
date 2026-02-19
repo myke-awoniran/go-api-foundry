@@ -15,8 +15,8 @@ const (
 
 type Account struct {
 	gorm.Model
-	AccountUUID uuid.UUID   `gorm:"type:uuid;unique;index;not null" json:"account_id"`
-	Type        AccountType `gorm:"type:varchar(50);not null" json:"account_type"`
+	ID   uuid.UUID   `gorm:"type:uuid;primaryKey;unique;index;not null" json:"account_id"`
+	Type AccountType `gorm:"type:varchar(50);not null" json:"account_type"`
 }
 
 func (Account) TableName() string {
@@ -24,8 +24,8 @@ func (Account) TableName() string {
 }
 
 func (acc *Account) BeforeCreate(tx *gorm.DB) error {
-	if acc.AccountUUID == uuid.Nil {
-		acc.AccountUUID = uuid.New()
+	if acc.ID == uuid.Nil {
+		acc.ID = uuid.New()
 	}
 	return nil
 }

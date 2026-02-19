@@ -8,9 +8,9 @@ import (
 )
 
 type DepositRequest struct {
-	AccountUUID    uuid.UUID `json:"account_uuid"`
-	Amount         float64   `json:"amount"`
-	IdempotencyKey string    `json:"idempotency_key"`
+	AccountUUID    uuid.UUID `json:"account_uuid" binding:"required"`
+	Amount         float64   `json:"amount" binding:"required,min=1"`
+	IdempotencyKey string    `json:"idempotency_key" binding:"required"`
 }
 
 type DepositResponse struct {

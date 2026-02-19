@@ -5,6 +5,8 @@ import (
 
 	"github.com/akeren/go-api-foundry/domain/accounts"
 	"github.com/akeren/go-api-foundry/internal/log"
+	"github.com/akeren/go-api-foundry/internal/models"
+	"github.com/akeren/go-api-foundry/pkg/errors"
 	"github.com/google/uuid"
 )
 
@@ -52,9 +54,82 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 	12. commit the transaction
 	13. return a DepositResponse
 	*/
-	if req.Amount <= 0 {
+	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
 
+	if req.Amount <= 0 {
+		return nil, errors.NewInvalidRequestError("Invalid deposit amount", nil)
 	}
+
+	_, err := s.transactionRepository.FindTransactionByIdempotencyKey(ctx, req.IdempotencyKey)
+	if err == nil {
+		logger.Error("Deposit with idempotency key already exists", "idempotency_key", req.IdempotencyKey)
+		return nil, errors.NewInvalidRequestError("Deposit with idempotency key already exists", nil)
+	}
+	if errors.GetErrorType(err) != errors.ErrorTypeNotFound {
+		logger.Error("Failed to find transaction by idempotency key", "error", err.Error())
+		return nil, errors.NewDatabaseError(err.Error(), err)
+	}
+
+	_, err = s.accountRepository.FindAccountByUUID(ctx, req.AccountUUID)
+	if err != nil {
+		logger.Error("Account does not exist")
+		return nil, errors.NewInvalidRequestError("invalid account uuid", err)
+	}
+
+	metadata := map[string]any{
+		"account_uuid": req.AccountUUID,
+		"amount":       req.Amount,
+	}
+	transaction, err := s.transactionRepository.CreateTransaction(ctx, &models.Transaction{
+		IdempotencyKey:  req.IdempotencyKey,
+		TransactionType: models.TransactionTypeDeposit,
+		Status:          models.TransactionStatusPending,
+		Metadata:        metadata,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	dbTrx := s.ledgerEntryRepository.BeginTrx(ctx)
+	defer func() {
+		if r := recover(); r != nil {
+			dbTrx.Rollback()
+			panic(r)
+		}
+	}()
+
+	entries := []models.LedgerEntry{
+		{
+			TransactionID: transaction.ID,
+			AccountID:     models.SystemExternalAccountID,
+			EntryType:     models.LedgerEntryTypeDebit,
+			Amount:        req.Amount,
+		},
+		{
+			TransactionID: transaction.ID,
+			AccountID:     req.AccountUUID,
+			EntryType:     models.LedgerEntryTypeCredit,
+			Amount:        req.Amount,
+		},
+	}
+	if err := s.ledgerEntryRepository.CreateLedgerEntries(ctx, dbTrx, &entries); err != nil {
+		dbTrx.Rollback()
+		return nil, errors.NewAppError("failed to create ledger entries", "", err)
+	}
+
+	// Mark transaction as completed
+	if err := s.transactionRepository.CompleteTransaction(ctx, dbTrx, transaction.ID); err != nil {
+		dbTrx.Rollback()
+		return nil, errors.NewAppError("failed to complete transaction", "", err)
+	}
+
+	// Commit GORM transaction
+	if err := dbTrx.Commit().Error; err != nil {
+		return nil, errors.NewAppError("failed to commit transaction:", "", err)
+	}
+
+	// Fetch updated transaction
+	// return s.transactionRepository.FindTransactionByUUID(ctx, tx.ID)
 	return nil, nil
 }
 
