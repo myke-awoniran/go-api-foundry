@@ -4,6 +4,7 @@ import (
 	"github.com/akeren/go-api-foundry/config/router"
 	"github.com/akeren/go-api-foundry/domain/accounts"
 	"github.com/akeren/go-api-foundry/internal/log"
+	apperrors "github.com/akeren/go-api-foundry/pkg/errors"
 	"gorm.io/gorm"
 )
 
@@ -30,19 +31,43 @@ func NewLedgerController(
 }
 
 func depositFundsHandler(service LedgerService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
-		return nil
+	return func(ctx *router.RequestContext) *router.ServiceResult {
+		logger := router.GetLogger(ctx)
+
+		var req DepositRequest
+
+		if err := ctx.ShouldBindJSON(&req); err != nil {
+			logger.Error("Failed to bind request", "error", err)
+
+			validationErrors := apperrors.FormatValidationErrors(err, &req)
+			if len(validationErrors) > 0 {
+				return router.BadRequestResult("Invalid request payload", validationErrors)
+			}
+
+			return router.BadRequestResult("Invalid request body", nil)
+		}
+
+		response, err := service.Deposit(ctx.Request.Context(), &req)
+		if err != nil {
+			logger.Error("failed to deposit funds", "error", err)
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+		return router.OKResult(response, "deposit completed")
 	}
 }
 
 func transferFundsHandler(service LedgerService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
+	return func(ctx *router.RequestContext) *router.ServiceResult {
 		return nil
 	}
 }
 
 func withdrawFundsHandler(service LedgerService) router.HandlerFunction {
-	return func(rc *router.RequestContext) *router.ServiceResult {
+	return func(ctx *router.RequestContext) *router.ServiceResult {
 		return nil
 	}
 }
