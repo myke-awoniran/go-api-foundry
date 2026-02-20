@@ -8,16 +8,16 @@ import (
 )
 
 type DepositRequest struct {
-	AccountUUID    uuid.UUID `json:"account_uuid" binding:"required"`
+	AccountID      uuid.UUID `json:"account_id" binding:"required"`
 	Amount         float64   `json:"amount" binding:"required,min=1"`
 	IdempotencyKey string    `json:"idempotency_key" binding:"required"`
 }
 
 type DepositResponse struct {
-	ID              uuid.UUID                `json:"id"`
+	TransactionID   uuid.UUID                `json:"id"`
 	TransactionType models.TransactionType   `json:"transaction_type"`
 	Status          models.TransactionStatus `json:"status"`
-	Metadata        map[string]interface{}   `json:"metadata,omitempty"`
+	Amount          float64                  `json:"amount"`
 	CompletedAt     *time.Time               `json:"completed_at,omitempty"`
 }
 
@@ -27,13 +27,18 @@ type TransactionHistoryResponse struct {
 }
 
 type TransferRequest struct {
-	FromAccountID  uuid.UUID `json:"from_account_id"`
-	ToAccountID    uuid.UUID `json:"to_account_id"`
 	Amount         float64   `json:"amount"`
+	FromAccountID  uuid.UUID `json:"from_account_id"`
 	IdempotencyKey string    `json:"idempotency_key"`
+	ToAccountID    uuid.UUID `json:"to_account_id"`
 }
 
-type TransferResponse struct{}
+type TransferResponse struct {
+	Amount        float64   `json:"amount"`
+	FromAccountID uuid.UUID `json:"from_account_uid"`
+	ToAccountID   uuid.UUID `json:"to_account_id"`
+	TransactionID uuid.UUID `json:"transaction_id"`
+}
 
 type WithdrawalRequest struct {
 	AccountID      uuid.UUID `json:"account_id"`

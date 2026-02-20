@@ -12,7 +12,7 @@ import (
 )
 
 type LedgerEntryRepository interface {
-	BeginTrx(ctx context.Context) *gorm.DB
+	BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB
 	CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error
 	// CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
 	// GetLedgerEntriesByTransaction(ctx context.Context, txID uuid.UUID) ([]models.LedgerEntry, error)
@@ -27,8 +27,14 @@ func NewLedgerEntryRepository(db *gorm.DB) LedgerEntryRepository {
 	return &ledgerEntryRepository{db: db}
 }
 
-func (repo *ledgerEntryRepository) BeginTrx(ctx context.Context) *gorm.DB {
-	return repo.db.WithContext(ctx).Begin()
+func (repo *ledgerEntryRepository) BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB {
+	trx := repo.db.WithContext(ctx).Begin()
+
+	if isSerializable {
+		trx.Exec("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+	}
+
+	return trx
 }
 
 func (repo *ledgerEntryRepository) CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error {
@@ -64,10 +70,11 @@ func (repo *ledgerEntryRepository) CreateLedgerEntries(ctx context.Context, tx *
 }
 
 type TransactionRepository interface {
-	BeginTrx(ctx context.Context) *gorm.DB
+	BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB
 	CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
 	CreateTransaction(ctx context.Context, transaction *models.Transaction) (*models.Transaction, error)
-	FindTransactionByUUID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error)
+	CreateTransactionInTX(ctx context.Context, tx *gorm.DB, transaction *models.Transaction) (*models.Transaction, error)
+	FindTransactionByID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error)
 	FindTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (*models.Transaction, error)
 }
 
@@ -79,8 +86,14 @@ func NewTransactionRepository(db *gorm.DB) TransactionRepository {
 	return &transactionRepository{db: db}
 }
 
-func (repo *transactionRepository) BeginTrx(ctx context.Context) *gorm.DB {
-	return repo.db.WithContext(ctx).Begin()
+func (repo *transactionRepository) BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB {
+	trx := repo.db.WithContext(ctx).Begin()
+
+	if isSerializable {
+		trx.Exec("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+	}
+
+	return trx
 }
 
 func (r *transactionRepository) CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error {
@@ -111,7 +124,18 @@ func (repo *transactionRepository) CreateTransaction(ctx context.Context, transa
 	return transaction, nil
 }
 
-func (repo *transactionRepository) FindTransactionByUUID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error) {
+func (repo *transactionRepository) CreateTransactionInTX(ctx context.Context, tx *gorm.DB, transaction *models.Transaction) (*models.Transaction, error) {
+	if err := tx.WithContext(ctx).Create(transaction).Error; err != nil {
+		if apperrors.IsDuplicateKeyError(err) {
+			return nil, apperrors.NewConflictError("idempotency key already exists", err)
+		}
+		return nil, apperrors.NewDatabaseError("failed to create transaction", err)
+	}
+
+	return transaction, nil
+}
+
+func (repo *transactionRepository) FindTransactionByID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error) {
 	var transaction models.Transaction
 
 	if err := repo.db.WithContext(ctx).First(&transaction, "id = ?", txID).Error; err != nil {

@@ -13,6 +13,7 @@ import (
 type AccountService interface {
 	CreateAccount(ctx context.Context, req *CreateAccountRequest) (*CreateAccountResponse, error)
 	GetAccount(ctx context.Context, accountUUID uuid.UUID) (*AccountResponse, error)
+	GetAccounts(ctx context.Context) (*[]AccountResponse, error)
 }
 
 type accountService struct {
@@ -56,7 +57,7 @@ func (s *accountService) GetAccount(ctx context.Context, accountUUID uuid.UUID) 
 		return nil, apperrors.NewInvalidRequestError("invalid account uuid", nil)
 	}
 
-	account, err := s.repository.FindAccountByUUID(ctx, accountUUID)
+	account, err := s.repository.FindAccountByID(ctx, accountUUID)
 	if err != nil {
 		logger.Error("Failed to find account by uuid", "uuid", accountUUID, "error", err)
 		return nil, err
@@ -64,4 +65,29 @@ func (s *accountService) GetAccount(ctx context.Context, accountUUID uuid.UUID) 
 
 	res := ToAccountResponse(account)
 	return res, nil
+}
+
+func (s *accountService) GetAccounts(ctx context.Context) (*[]AccountResponse, error) {
+	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
+
+	accounts, err := s.repository.GetAllAccounts(ctx)
+	if err != nil {
+		logger.Error("Failed to get all accounts", "error", err)
+		return nil, err
+	}
+
+	if len(*accounts) == 0 {
+		logger.Debug("Accounts empty")
+	}
+
+	var accountResponses []AccountResponse
+
+	for _, acc := range *accounts {
+		res := AccountResponse{
+			AccountID:   acc.ID,
+			AccountType: acc.Type,
+		}
+		accountResponses = append(accountResponses, res)
+	}
+	return &accountResponses, nil
 }

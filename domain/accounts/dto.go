@@ -14,8 +14,8 @@ type CreateAccountResponse struct {
 }
 
 type AccountResponse struct {
-	AccountUUID uuid.UUID
-	AccountType models.AccountType
+	AccountID   uuid.UUID          `json:"account_id"`
+	AccountType models.AccountType `json:"account_type"`
 }
 
 func ToAccountModel(req *CreateAccountRequest) *models.Account {
@@ -29,7 +29,7 @@ func ToAccountModel(req *CreateAccountRequest) *models.Account {
 
 func ToAccountResponse(model *models.Account) *AccountResponse {
 	return &AccountResponse{
-		AccountUUID: model.ID,
+		AccountID:   model.ID,
 		AccountType: model.Type,
 	}
 }

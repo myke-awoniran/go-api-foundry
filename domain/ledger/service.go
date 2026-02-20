@@ -62,23 +62,23 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 
 	_, err := s.transactionRepository.FindTransactionByIdempotencyKey(ctx, req.IdempotencyKey)
 	if err == nil {
-		logger.Error("Deposit with idempotency key already exists", "idempotency_key", req.IdempotencyKey)
-		return nil, errors.NewInvalidRequestError("Deposit with idempotency key already exists", nil)
+		logger.Error("Transaction with idempotency key already exists", "idempotency_key", req.IdempotencyKey)
+		return nil, errors.NewInvalidRequestError("Transaction with idempotency key already exists", nil)
 	}
 	if errors.GetErrorType(err) != errors.ErrorTypeNotFound {
 		logger.Error("Failed to find transaction by idempotency key", "error", err.Error())
 		return nil, errors.NewDatabaseError(err.Error(), err)
 	}
 
-	_, err = s.accountRepository.FindAccountByUUID(ctx, req.AccountUUID)
+	_, err = s.accountRepository.FindAccountByID(ctx, req.AccountID)
 	if err != nil {
 		logger.Error("Account does not exist")
 		return nil, errors.NewInvalidRequestError("invalid account uuid", err)
 	}
 
 	metadata := map[string]any{
-		"account_uuid": req.AccountUUID,
-		"amount":       req.Amount,
+		"account_id": req.AccountID,
+		"amount":     req.Amount,
 	}
 	transaction, err := s.transactionRepository.CreateTransaction(ctx, &models.Transaction{
 		IdempotencyKey:  req.IdempotencyKey,
@@ -87,10 +87,11 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 		Metadata:        metadata,
 	})
 	if err != nil {
+		// add a condition here that handles a conflict error due to an idempotency key already existing
 		return nil, err
 	}
 
-	dbTrx := s.ledgerEntryRepository.BeginTrx(ctx)
+	dbTrx := s.ledgerEntryRepository.BeginTrx(ctx, false)
 	defer func() {
 		if r := recover(); r != nil {
 			dbTrx.Rollback()
@@ -107,7 +108,7 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 		},
 		{
 			TransactionID: transaction.ID,
-			AccountID:     req.AccountUUID,
+			AccountID:     req.AccountID,
 			EntryType:     models.LedgerEntryTypeCredit,
 			Amount:        req.Amount,
 		},
@@ -128,9 +129,29 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 		return nil, errors.NewAppError("failed to commit transaction:", "", err)
 	}
 
-	// Fetch updated transaction
-	// return s.transactionRepository.FindTransactionByUUID(ctx, tx.ID)
-	return nil, nil
+	result, err := s.transactionRepository.FindTransactionByID(ctx, transaction.ID)
+	/**
+	At this point, abortive error handling is redundant because transaction and ledger entries are already saved
+	therefore the whole operation is complete. The only thing that can go wrong here is a failure to read
+	from the db. It shouldn't send an error message to the client as that would be misleading
+	*/
+	if err != nil {
+		logger.Error("failed to read the deposit transaction from the db", "error", err)
+		return &DepositResponse{
+			TransactionID:   transaction.ID,
+			TransactionType: transaction.TransactionType,
+			Status:          models.TransactionStatusCompleted,
+			Amount:          req.Amount,
+			CompletedAt:     &transaction.CreatedAt,
+		}, nil
+	}
+	return &DepositResponse{
+		TransactionID:   result.ID,
+		TransactionType: result.TransactionType,
+		Status:          result.Status,
+		Amount:          req.Amount,
+		CompletedAt:     result.CompletedAt,
+	}, nil
 }
 
 func (s *ledgerService) GetTransactionHistory(ctx context.Context, accountUUID uuid.UUID) (*TransactionHistoryResponse, error) {
@@ -158,7 +179,132 @@ func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*Tr
 	13. mark transaction as complete
 	14. commit transaction
 	*/
-	return nil, nil
+	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
+
+	if req.Amount <= 0 {
+		logger.Error("Failed to transfer. Amount less than or equal to zero", "amount", req.Amount)
+		return nil, errors.NewInvalidRequestError("Transfer amount is less than or equal to zero", nil)
+	}
+
+	if req.FromAccountID == req.ToAccountID {
+		logger.Error("Failed to transfer. FromAccountID can not be the same as ToAccountID")
+		return nil, errors.NewInvalidRequestError("FromAccountID is the same as ToAccountID", nil)
+	}
+
+	if req.FromAccountID == models.SystemExternalAccountID {
+		logger.Error("Failed to transfer. Invalid FromAccountID")
+		return nil, errors.NewInvalidRequestError("Invalid FromAccountID", nil)
+	}
+
+	if req.ToAccountID == models.SystemExternalAccountID {
+		logger.Error("Failed to transfer. Invalid ToAccountID")
+		return nil, errors.NewInvalidRequestError("Invalid ToAccountID", nil)
+	}
+
+	_, err := s.transactionRepository.FindTransactionByIdempotencyKey(ctx, req.IdempotencyKey)
+	if err == nil {
+		logger.Error("Transaction with idempotency key already exists", "idempotency_key", req.IdempotencyKey)
+		return nil, errors.NewInvalidRequestError("Transaction with idempotency key already exists", nil)
+	}
+	if errors.GetErrorType(err) != errors.ErrorTypeNotFound {
+		logger.Error("Failed to find transaction by idempotency key", "error", err.Error())
+		return nil, errors.NewDatabaseError(err.Error(), err)
+	}
+
+	_, err = s.accountRepository.FindAccountByID(ctx, req.FromAccountID)
+	if err != nil {
+		logger.Error("Failed to find sender account")
+		return nil, errors.NewInvalidRequestError("invalid sender account id", err)
+	}
+	_, err = s.accountRepository.FindAccountByID(ctx, req.ToAccountID)
+	if err != nil {
+		logger.Error("Failed to find receiver account")
+		return nil, errors.NewInvalidRequestError("invalid receiver account id", err)
+	}
+
+	// I am passing false here because the
+	dbTrx := s.transactionRepository.BeginTrx(ctx, false)
+	defer func() {
+		if r := recover(); r != nil {
+			dbTrx.Rollback()
+			panic(r)
+		}
+	}()
+
+	balance, err := s.accountRepository.GetAccountBalance(ctx, dbTrx, req.FromAccountID)
+	if err != nil {
+		logger.Error("Failed to get account balance", "error", err)
+		dbTrx.Rollback()
+		return nil, errors.NewInternalServerError("Failed to get balance", nil)
+	}
+
+	if balance < req.Amount {
+		logger.Error("Failed to perform transfer. Insufficient balance")
+		dbTrx.Rollback()
+		return nil, errors.NewForbiddenError("Insufficient sender balance", nil)
+	}
+
+	metadata := models.TransactionMetadata{
+		"amount":          req.Amount,
+		"from_account_id": req.FromAccountID,
+		"to_account_id":   req.ToAccountID,
+	}
+
+	transaction, err := s.transactionRepository.CreateTransactionInTX(ctx, dbTrx, &models.Transaction{
+		IdempotencyKey:  req.IdempotencyKey,
+		TransactionType: models.TransactionTypeTransfer,
+		Status:          models.TransactionStatusPending,
+		Metadata:        metadata,
+	})
+
+	if err != nil {
+		dbTrx.Rollback()
+		if errors.GetErrorType(err) == errors.ErrorTypeConflict {
+			logger.Error("Failed to create transaction. Idempotency key already exists", "error", err)
+			return nil, err
+		}
+		return nil, err
+	}
+
+	entries := []models.LedgerEntry{
+		{
+			TransactionID: transaction.ID,
+			AccountID:     req.FromAccountID,
+			EntryType:     models.LedgerEntryTypeDebit,
+			Amount:        req.Amount,
+		},
+		{
+			TransactionID: transaction.ID,
+			AccountID:     req.ToAccountID,
+			EntryType:     models.LedgerEntryTypeCredit,
+			Amount:        req.Amount,
+		},
+	}
+
+	if err := s.ledgerEntryRepository.CreateLedgerEntries(ctx, dbTrx, &entries); err != nil {
+		dbTrx.Rollback()
+		logger.Error("Failed to create ledger entries", "error", err)
+		return nil, errors.NewAppError("Failed to create ledger entries", "", err)
+	}
+
+	// Mark transaction as completed
+	if err := s.transactionRepository.CompleteTransaction(ctx, dbTrx, transaction.ID); err != nil {
+		dbTrx.Rollback()
+		logger.Error("Failed to mark transaction as completed", "error", err)
+		return nil, errors.NewAppError("Failed to complete transaction", "", err)
+	}
+
+	if err := dbTrx.Commit().Error; err != nil {
+		logger.Error("middle eastern")
+		return nil, errors.NewDatabaseError("failed to commit transaction", err)
+	}
+
+	return &TransferResponse{
+		Amount:        req.Amount,
+		FromAccountID: req.FromAccountID,
+		ToAccountID:   req.ToAccountID,
+		TransactionID: transaction.ID,
+	}, nil
 }
 
 func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*WithdrawalResponse, error) {
