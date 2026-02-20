@@ -48,7 +48,7 @@ type Transaction struct {
 	Status          TransactionStatus   `gorm:"type:varchar(20);not null;default:'pending'" json:"status"`
 	Metadata        TransactionMetadata `gorm:"type:jsonb" json:"metadata,omitempty"`
 	CompletedAt     *time.Time          `gorm:"type:timestamp" json:"completed_at,omitempty"`
-	LedgerEntries   []LedgerEntry       `json:"-"`
+	LedgerEntries   []LedgerEntry       `json:"ledger_entries,omitempty"`
 }
 
 func (txn *Transaction) BeforeCreate(tx *gorm.DB) error {

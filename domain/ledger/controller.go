@@ -25,6 +25,7 @@ func NewLedgerController(
 
 			rs.AddPatchHandler(c, nil, "/deposit", depositFundsHandler(service))
 			rs.AddGetHandler(c, nil, "/balance/:account_id", getAccountBalanceHandler(service))
+			rs.AddGetHandler(c, nil, "/history/:account_id", getTransactionHistoryHandler(service))
 			rs.AddPatchHandler(c, nil, "/withdraw", withdrawFundsHandler(service))
 			rs.AddPatchHandler(c, nil, "/transfer", transferFundsHandler(service))
 		},
@@ -81,6 +82,45 @@ func getAccountBalanceHandler(service LedgerService) router.HandlerFunction {
 			)
 		}
 		return router.OKResult(response, "Account balance fetched")
+	}
+}
+
+func getTransactionHistoryHandler(service LedgerService) router.HandlerFunction {
+	return func(ctx *router.RequestContext) *router.ServiceResult {
+		logger := router.GetLogger(ctx)
+
+		accountID, errResult := router.ParseUUIDParam(ctx, "account_id")
+		if errResult != nil {
+			logger.Error("Invalid account_id param", "error", errResult.Message)
+			return errResult
+		}
+
+		limit, errResult := router.ParseIntQuery(ctx, "limit")
+		if errResult != nil {
+			limit = 20
+		}
+
+		offset, errResult := router.ParseIntQuery(ctx, "offset")
+		if errResult != nil {
+			offset = 0
+		}
+
+		req := TransactionHistoryRequest{
+			AccountID: accountID,
+			Limit:     limit,
+			Offset:    offset,
+		}
+
+		history, err := service.GetTransactionHistory(ctx.Request.Context(), &req)
+		if err != nil {
+			logger.Error("Failed to get transaction history")
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+		return router.OKResult(history, "Fetched transaction history")
 	}
 }
 

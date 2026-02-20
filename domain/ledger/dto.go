@@ -26,9 +26,16 @@ type DepositResponse struct {
 	CompletedAt     *time.Time               `json:"completed_at,omitempty"`
 }
 
+type TransactionHistoryRequest struct {
+	AccountID uuid.UUID
+	Limit     int
+	Offset    int
+}
+
 type TransactionHistoryResponse struct {
-	Transaction *models.Transaction  `json:"transaction"`
-	Entries     []models.LedgerEntry `json:"entries"`
+	Transaction  *models.Transaction  `json:"transaction"`
+	Entries      []models.LedgerEntry `json:"entries"`
+	Transactions []models.Transaction `json:"transactions"`
 }
 
 type TransferRequest struct {

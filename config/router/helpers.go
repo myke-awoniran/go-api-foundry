@@ -113,8 +113,26 @@ func ParseUUIDParam(ctx *RequestContext, paramName string) (uuid.UUID, *ServiceR
 
 	if err != nil {
 		logger.Error("Invalid UUID parameter", "param", paramName, "value", uuidParam, "error", err)
-		return uuid.Nil, BadRequestResult("invalid UUID parameter", nil)
+		return uuid.Nil, BadRequestResult("Invalid UUID parameter", nil)
 	}
 
 	return id, nil
+}
+
+func ParseIntQuery(ctx *RequestContext, queryName string) (int, *ServiceResult) {
+	logger := GetLogger(ctx)
+
+	intParam, exists := ctx.GetQuery(queryName)
+	if !exists {
+		logger.Error("Invalid query param", "queryParam", queryName)
+		return 0, BadRequestResult("Invalid query param", nil)
+	}
+
+	intValue, err := strconv.Atoi(intParam)
+	if err != nil {
+		logger.Error("Failed to convert query param to int", "queryParam", queryName, "value", intParam, "error", err)
+		return 0, BadRequestResult("Invalid query parameter", nil)
+	}
+
+	return intValue, nil
 }

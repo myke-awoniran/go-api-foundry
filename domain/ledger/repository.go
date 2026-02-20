@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -17,9 +18,6 @@ type LedgerEntryRepository interface {
 	CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error
 	GetAccountBalance(ctx context.Context, accountID uuid.UUID) (float64, error)
 	GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error)
-	// CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
-	// GetLedgerEntriesByTransaction(ctx context.Context, txID uuid.UUID) ([]models.LedgerEntry, error)
-	// GetLedgerEntriesByAccount(ctx context.Context, accountID uuid.UUID, limit, offset int) ([]models.LedgerEntry, error)
 }
 
 type ledgerEntryRepository struct {
@@ -131,6 +129,7 @@ type TransactionRepository interface {
 	CreateTransactionInTX(ctx context.Context, tx *gorm.DB, transaction *models.Transaction) (*models.Transaction, error)
 	FindTransactionByID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error)
 	FindTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (*models.Transaction, error)
+	FindTransactionsByAccountID(ctx context.Context, accountID uuid.UUID) (*[]models.Transaction, error)
 }
 
 type transactionRepository struct {
@@ -214,4 +213,21 @@ func (repo *transactionRepository) FindTransactionByIdempotencyKey(ctx context.C
 	}
 
 	return &transaction, nil
+}
+
+func (repo *transactionRepository) FindTransactionsByAccountID(ctx context.Context, accountID uuid.UUID) (*[]models.Transaction, error) {
+	var transactions []models.Transaction
+
+	rawQuery := "metadata->>'account_id' = ? OR metadata->>'from_account_id' = ? OR metadata->>'to_account_id' = ?"
+	fmt.Println(rawQuery)
+	err := repo.db.WithContext(ctx).Model(&models.Transaction{}).Preload("LedgerEntries").Where(rawQuery, accountID, accountID, accountID).Find(&transactions).Error
+
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &transactions, nil
+		}
+		return nil, err
+	}
+
+	return &transactions, nil
 }

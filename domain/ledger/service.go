@@ -14,7 +14,7 @@ import (
 type LedgerService interface {
 	Deposit(ctx context.Context, req *DepositRequest) (*DepositResponse, error)
 	GetAccountBalance(ctx context.Context, accountID uuid.UUID) (*AccountBalanceResponse, error)
-	GetTransactionHistory(ctx context.Context, accountUUID uuid.UUID) (*TransactionHistoryResponse, error)
+	GetTransactionHistory(ctx context.Context, req *TransactionHistoryRequest) (*TransactionHistoryResponse, error)
 	Transfer(ctx context.Context, req *TransferRequest) (*TransferResponse, error)
 	Withdraw(ctx context.Context, req *WithdrawalRequest) (*WithdrawalResponse, error)
 }
@@ -182,12 +182,22 @@ func (s *ledgerService) GetAccountBalance(ctx context.Context, accountID uuid.UU
 	}, nil
 }
 
-func (s *ledgerService) GetTransactionHistory(ctx context.Context, accountUUID uuid.UUID) (*TransactionHistoryResponse, error) {
+func (s *ledgerService) GetTransactionHistory(ctx context.Context, req *TransactionHistoryRequest) (*TransactionHistoryResponse, error) {
 	/**
-	1. find all transactions related to this account UUID
+	1. find all transactions with this account ID
 	2. return the ledger entries for each transaction
 	*/
-	return nil, nil
+	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
+
+	transactions, err := s.transactionRepository.FindTransactionsByAccountID(ctx, req.AccountID)
+	if err != nil {
+		logger.Error("Failed to get transactions", "error", err)
+		return nil, err
+	}
+
+	return &TransactionHistoryResponse{
+		Transactions: *transactions,
+	}, nil
 }
 
 func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*TransferResponse, error) {
