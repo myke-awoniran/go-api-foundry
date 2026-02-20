@@ -51,4 +51,9 @@ type WithdrawalRequest struct {
 	IdempotencyKey string    `json:"idempotency_key"`
 }
 
-type WithdrawalResponse struct{}
+type WithdrawalResponse struct {
+	AccountID   uuid.UUID
+	Amount      float64
+	CompletedAt time.Time
+	Status      models.TransactionStatus
+}

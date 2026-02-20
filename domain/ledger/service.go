@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"time"
 
 	"github.com/akeren/go-api-foundry/domain/accounts"
 	"github.com/akeren/go-api-foundry/internal/log"
@@ -354,5 +355,117 @@ func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*
 	16. commit transaction
 	17. return
 	*/
-	return nil, nil
+	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
+
+	if req.Amount <= 0 {
+		logger.Error("Withdrawal amount is less than or equal to zero")
+		return nil, errors.NewInvalidRequestError("Invalid withdrawal amount", nil)
+	}
+
+	_, err := s.transactionRepository.FindTransactionByIdempotencyKey(ctx, req.IdempotencyKey)
+	if err == nil {
+		logger.Error("Transaction with idempotency key already exists", "idempotency_key", req.IdempotencyKey)
+		return nil, errors.NewInvalidRequestError("Transaction with idempotency key already exists", nil)
+	}
+	if errors.GetErrorType(err) != errors.ErrorTypeNotFound {
+		logger.Error("Failed to find transaction by idempotency key", "error", err.Error())
+		return nil, errors.NewDatabaseError(err.Error(), err)
+	}
+
+	_, err = s.accountRepository.FindAccountByID(ctx, req.AccountID)
+	if err != nil {
+		logger.Error("Failed to find account")
+		return nil, errors.NewInvalidRequestError("invalid account id", err)
+	}
+
+	dbTrx := s.transactionRepository.BeginTrx(ctx, false)
+	defer func() {
+		if r := recover(); r != nil {
+			dbTrx.Rollback()
+			panic(r)
+		}
+	}()
+
+	balance, err := s.ledgerEntryRepository.GetAccountBalanceInTX(ctx, dbTrx, req.AccountID)
+	if err != nil {
+		logger.Error("Failed to get account balance", "error", err)
+		return nil, err
+	}
+
+	if balance < req.Amount {
+		logger.Error("Insufficient account balance")
+		return nil, errors.NewForbiddenError("Insufficient account balance", nil)
+	}
+
+	metadata := models.TransactionMetadata{
+		"amount":     req.Amount,
+		"account_id": req.AccountID,
+	}
+
+	transaction, err := s.transactionRepository.CreateTransactionInTX(ctx, dbTrx, &models.Transaction{
+		IdempotencyKey:  req.IdempotencyKey,
+		TransactionType: models.TransactionTypeWithdrawal,
+		Status:          models.TransactionStatusPending,
+		Metadata:        metadata,
+	})
+
+	if err != nil {
+		dbTrx.Rollback()
+		if errors.GetErrorType(err) == errors.ErrorTypeConflict {
+			logger.Error("Failed to create transaction. Idempotency key already exists", "error", err)
+			return nil, err
+		}
+		logger.Error("Failed to create transaction", "error", err)
+		return nil, err
+	}
+
+	entries := []models.LedgerEntry{
+		{
+			TransactionID: transaction.ID,
+			AccountID:     req.AccountID,
+			EntryType:     models.LedgerEntryTypeDebit,
+			Amount:        req.Amount,
+		},
+		{
+			TransactionID: transaction.ID,
+			AccountID:     models.SystemExternalAccountID,
+			EntryType:     models.LedgerEntryTypeCredit,
+			Amount:        req.Amount,
+		},
+	}
+
+	if err := s.ledgerEntryRepository.CreateLedgerEntries(ctx, dbTrx, &entries); err != nil {
+		dbTrx.Rollback()
+		logger.Error("Failed to create ledger entries", "error", err)
+		return nil, err
+	}
+
+	if err := s.transactionRepository.CompleteTransaction(ctx, dbTrx, transaction.ID); err != nil {
+		dbTrx.Rollback()
+		logger.Error("Failed to mark transaction as completed", "error", err)
+		return nil, err
+	}
+
+	if err := dbTrx.Commit().Error; err != nil {
+		logger.Error("Failed to commit transaction", "error", err)
+		return nil, err
+	}
+
+	result, err := s.transactionRepository.FindTransactionByID(ctx, transaction.ID)
+	if err != nil {
+		logger.Error("failed to read the deposit transaction from the db", "error", err)
+		return &WithdrawalResponse{
+			AccountID:   req.AccountID,
+			Amount:      req.Amount,
+			CompletedAt: time.Now(),
+			Status:      models.TransactionStatusCompleted,
+		}, nil
+	}
+
+	return &WithdrawalResponse{
+		AccountID:   req.AccountID,
+		Amount:      req.Amount,
+		Status:      result.Status,
+		CompletedAt: *result.CompletedAt,
+	}, nil
 }
