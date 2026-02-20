@@ -25,6 +25,7 @@ func NewAccountController(
 			accountCreationLimiter := createAccountCreationLimiter()
 
 			rs.AddPostHandler(c, accountCreationLimiter, "", createAccountHandler(service))
+			rs.AddGetHandler(c, nil, "", getAccountsHandler(service))
 			rs.AddGetHandler(c, nil, "/:uuid", getAccountHandler(service))
 			rs.AddGetHandler(c, nil, "/:uuid/balance", getBalanceHandler(service))
 		},
@@ -89,6 +90,24 @@ func getAccountHandler(service AccountService) router.HandlerFunction {
 		}
 
 		return router.OKResult(account, "account fetched")
+	}
+}
+
+func getAccountsHandler(service AccountService) router.HandlerFunction {
+	return func(ctx *router.RequestContext) *router.ServiceResult {
+		logger := router.GetLogger(ctx)
+
+		accounts, err := service.GetAccounts(ctx.Request.Context())
+		if err != nil {
+			logger.Error("Failed to get accounts", "error", err)
+			return router.ErrorResult(
+				apperrors.HTTPStatusCode(err),
+				apperrors.GetHumanReadableMessage(err),
+				nil,
+			)
+		}
+
+		return router.OKResult(accounts, "accounts fetched")
 	}
 }
 
