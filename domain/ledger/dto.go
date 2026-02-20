@@ -7,6 +7,11 @@ import (
 	"github.com/google/uuid"
 )
 
+type AccountBalanceResponse struct {
+	AccountID uuid.UUID `json:"account_id"`
+	Balance   float64   `json:"balance"`
+}
+
 type DepositRequest struct {
 	AccountID      uuid.UUID `json:"account_id" binding:"required"`
 	Amount         float64   `json:"amount" binding:"required,min=1"`

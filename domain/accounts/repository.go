@@ -3,7 +3,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"strconv"
 
 	"github.com/akeren/go-api-foundry/internal/models"
 	apperrors "github.com/akeren/go-api-foundry/pkg/errors"
@@ -14,7 +13,6 @@ import (
 type AccountRepository interface {
 	CreateAccount(ctx context.Context, account *models.Account) (*models.Account, error)
 	FindAccountByID(ctx context.Context, accountID uuid.UUID) (*models.Account, error)
-	GetAccountBalance(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error)
 	GetAllAccounts(ctx context.Context) (*[]models.Account, error)
 }
 
@@ -44,32 +42,6 @@ func (repo *accountRepository) FindAccountByID(ctx context.Context, accountID uu
 		return nil, apperrors.NewDatabaseError("failed to find account by uuid", err)
 	}
 	return &account, nil
-}
-
-func (repo *accountRepository) GetAccountBalance(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error) {
-	var result struct {
-		Balance string `gorm:"name:balance"`
-	}
-
-	err := trx.WithContext(ctx).Raw(`
-	SELECT COALESCE(SUM(
-	CASE
-	  WHEN entry_type = 'credit' THEN amount::numeric
-		WHEN entry_type = 'debit' THEN -amount::numeric
-		ELSE 0
-	END
-	), 0) as balance FROM ledger_entries WHERE account_id = ?
-	`, accountID).Scan(&result).Error
-	if err != nil {
-		return 0, apperrors.NewDatabaseError("Failed to get account balance", err)
-	}
-
-	balance, err := strconv.ParseFloat(result.Balance, 64)
-	if err != nil {
-		return 0, apperrors.NewDatabaseError("Failed to convert balance to float", err)
-	}
-
-	return balance, nil
 }
 
 func (repo *accountRepository) GetAllAccounts(ctx context.Context) (*[]models.Account, error) {

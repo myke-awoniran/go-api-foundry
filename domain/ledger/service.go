@@ -12,6 +12,7 @@ import (
 
 type LedgerService interface {
 	Deposit(ctx context.Context, req *DepositRequest) (*DepositResponse, error)
+	GetAccountBalance(ctx context.Context, accountID uuid.UUID) (*AccountBalanceResponse, error)
 	GetTransactionHistory(ctx context.Context, accountUUID uuid.UUID) (*TransactionHistoryResponse, error)
 	Transfer(ctx context.Context, req *TransferRequest) (*TransferResponse, error)
 	Withdraw(ctx context.Context, req *WithdrawalRequest) (*WithdrawalResponse, error)
@@ -154,6 +155,32 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 	}, nil
 }
 
+func (s *ledgerService) GetAccountBalance(ctx context.Context, accountID uuid.UUID) (*AccountBalanceResponse, error) {
+	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
+
+	account, err := s.accountRepository.FindAccountByID(ctx, accountID)
+	if err != nil {
+		logger.Error("Failed to find account by ID", "error", err)
+		return nil, err
+	}
+
+	if account.ID == models.SystemExternalAccountID {
+		logger.Error("Can not return system account balance to client")
+		return nil, errors.NewInvalidRequestError("Invalid account ID", nil)
+	}
+
+	balance, err := s.ledgerEntryRepository.GetAccountBalance(ctx, accountID)
+	if err != nil {
+		logger.Error("Failed to get account balance", "error", err)
+		return nil, err
+	}
+
+	return &AccountBalanceResponse{
+		AccountID: accountID,
+		Balance:   balance,
+	}, nil
+}
+
 func (s *ledgerService) GetTransactionHistory(ctx context.Context, accountUUID uuid.UUID) (*TransactionHistoryResponse, error) {
 	/**
 	1. find all transactions related to this account UUID
@@ -231,7 +258,7 @@ func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*Tr
 		}
 	}()
 
-	balance, err := s.accountRepository.GetAccountBalance(ctx, dbTrx, req.FromAccountID)
+	balance, err := s.ledgerEntryRepository.GetAccountBalanceInTX(ctx, dbTrx, req.FromAccountID)
 	if err != nil {
 		logger.Error("Failed to get account balance", "error", err)
 		dbTrx.Rollback()

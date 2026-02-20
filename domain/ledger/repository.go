@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/akeren/go-api-foundry/internal/models"
@@ -14,6 +15,8 @@ import (
 type LedgerEntryRepository interface {
 	BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB
 	CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error
+	GetAccountBalance(ctx context.Context, accountID uuid.UUID) (float64, error)
+	GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error)
 	// CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
 	// GetLedgerEntriesByTransaction(ctx context.Context, txID uuid.UUID) ([]models.LedgerEntry, error)
 	// GetLedgerEntriesByAccount(ctx context.Context, accountID uuid.UUID, limit, offset int) ([]models.LedgerEntry, error)
@@ -67,6 +70,58 @@ func (repo *ledgerEntryRepository) CreateLedgerEntries(ctx context.Context, tx *
 	}
 
 	return nil
+}
+
+func (repo *ledgerEntryRepository) GetAccountBalance(ctx context.Context, accountID uuid.UUID) (float64, error) {
+	var result struct {
+		Balance string `gorm:"name:balance"`
+	}
+
+	err := repo.db.WithContext(ctx).Raw(`
+	SELECT COALESCE(SUM(
+	CASE
+	  WHEN entry_type = 'credit' THEN amount::numeric
+		WHEN entry_type = 'debit' THEN -amount::numeric
+		ELSE 0
+	END
+	), 0) as balance FROM ledger_entries WHERE account_id = ?
+	`, accountID).Scan(&result).Error
+	if err != nil {
+		return 0, apperrors.NewDatabaseError("Failed to get account balance", err)
+	}
+
+	balance, err := strconv.ParseFloat(result.Balance, 64)
+	if err != nil {
+		return 0, apperrors.NewDatabaseError("Failed to convert balance to float", err)
+	}
+
+	return balance, nil
+}
+
+func (repo *ledgerEntryRepository) GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error) {
+	var result struct {
+		Balance string `gorm:"name:balance"`
+	}
+
+	err := trx.WithContext(ctx).Raw(`
+	SELECT COALESCE(SUM(
+	CASE
+	  WHEN entry_type = 'credit' THEN amount::numeric
+		WHEN entry_type = 'debit' THEN -amount::numeric
+		ELSE 0
+	END
+	), 0) as balance FROM ledger_entries WHERE account_id = ?
+	`, accountID).Scan(&result).Error
+	if err != nil {
+		return 0, apperrors.NewDatabaseError("Failed to get account balance", err)
+	}
+
+	balance, err := strconv.ParseFloat(result.Balance, 64)
+	if err != nil {
+		return 0, apperrors.NewDatabaseError("Failed to convert balance to float", err)
+	}
+
+	return balance, nil
 }
 
 type TransactionRepository interface {
