@@ -78,6 +78,7 @@ func (s *accountService) GetAccounts(ctx context.Context) (*[]AccountResponse, e
 
 	if len(*accounts) == 0 {
 		logger.Debug("Accounts empty")
+		return &[]AccountResponse{}, nil
 	}
 
 	var accountResponses []AccountResponse

@@ -9,6 +9,7 @@ import (
 	"github.com/akeren/go-api-foundry/internal/models"
 	"github.com/akeren/go-api-foundry/pkg/errors"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 type LedgerService interface {
@@ -58,7 +59,9 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 	*/
 	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
 
-	if req.Amount <= 0 {
+	amount := decimal.NewFromFloat(req.Amount)
+
+	if amount.LessThanOrEqual(decimal.Zero) {
 		return nil, errors.NewInvalidRequestError("Invalid deposit amount", nil)
 	}
 
@@ -78,9 +81,9 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 		return nil, errors.NewInvalidRequestError("invalid account uuid", err)
 	}
 
-	metadata := map[string]any{
+	metadata := models.TransactionMetadata{
 		"account_id": req.AccountID,
-		"amount":     req.Amount,
+		"amount":     amount.String(),
 	}
 	transaction, err := s.transactionRepository.CreateTransaction(ctx, &models.Transaction{
 		IdempotencyKey:  req.IdempotencyKey,
@@ -106,13 +109,13 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 			TransactionID: transaction.ID,
 			AccountID:     models.SystemExternalAccountID,
 			EntryType:     models.LedgerEntryTypeDebit,
-			Amount:        req.Amount,
+			Amount:        models.DecimalValue{Decimal: amount},
 		},
 		{
 			TransactionID: transaction.ID,
 			AccountID:     req.AccountID,
 			EntryType:     models.LedgerEntryTypeCredit,
-			Amount:        req.Amount,
+			Amount:        models.DecimalValue{Decimal: amount},
 		},
 	}
 	if err := s.ledgerEntryRepository.CreateLedgerEntries(ctx, dbTrx, &entries); err != nil {
@@ -140,19 +143,21 @@ func (s *ledgerService) Deposit(ctx context.Context, req *DepositRequest) (*Depo
 	if err != nil {
 		logger.Error("failed to read the deposit transaction from the db", "error", err)
 		return &DepositResponse{
+			AccountID:       req.AccountID,
+			Amount:          amount,
+			CompletedAt:     &transaction.CreatedAt,
+			Status:          models.TransactionStatusCompleted,
 			TransactionID:   transaction.ID,
 			TransactionType: transaction.TransactionType,
-			Status:          models.TransactionStatusCompleted,
-			Amount:          req.Amount,
-			CompletedAt:     &transaction.CreatedAt,
 		}, nil
 	}
 	return &DepositResponse{
+		AccountID:       req.AccountID,
+		Amount:          amount,
+		CompletedAt:     result.CompletedAt,
+		Status:          result.Status,
 		TransactionID:   result.ID,
 		TransactionType: result.TransactionType,
-		Status:          result.Status,
-		Amount:          req.Amount,
-		CompletedAt:     result.CompletedAt,
 	}, nil
 }
 
@@ -178,7 +183,7 @@ func (s *ledgerService) GetAccountBalance(ctx context.Context, accountID uuid.UU
 
 	return &AccountBalanceResponse{
 		AccountID: accountID,
-		Balance:   balance,
+		Balance:   balance.String(),
 	}, nil
 }
 
@@ -219,8 +224,10 @@ func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*Tr
 	*/
 	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
 
-	if req.Amount <= 0 {
-		logger.Error("Failed to transfer. Amount less than or equal to zero", "amount", req.Amount)
+	amount := decimal.NewFromFloat(req.Amount)
+
+	if amount.LessThanOrEqual(decimal.Zero) {
+		logger.Error("Failed to transfer. Amount less than or equal to zero", "amount", req.Amount, "decimalAmount", amount.String())
 		return nil, errors.NewInvalidRequestError("Transfer amount is less than or equal to zero", nil)
 	}
 
@@ -276,14 +283,14 @@ func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*Tr
 		return nil, errors.NewInternalServerError("Failed to get balance", nil)
 	}
 
-	if balance < req.Amount {
+	if balance.LessThan(amount) {
 		logger.Error("Failed to perform transfer. Insufficient balance")
 		dbTrx.Rollback()
 		return nil, errors.NewForbiddenError("Insufficient sender balance", nil)
 	}
 
 	metadata := models.TransactionMetadata{
-		"amount":          req.Amount,
+		"amount":          amount.String(),
 		"from_account_id": req.FromAccountID,
 		"to_account_id":   req.ToAccountID,
 	}
@@ -309,13 +316,13 @@ func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*Tr
 			TransactionID: transaction.ID,
 			AccountID:     req.FromAccountID,
 			EntryType:     models.LedgerEntryTypeDebit,
-			Amount:        req.Amount,
+			Amount:        models.DecimalValue{Decimal: amount},
 		},
 		{
 			TransactionID: transaction.ID,
 			AccountID:     req.ToAccountID,
 			EntryType:     models.LedgerEntryTypeCredit,
-			Amount:        req.Amount,
+			Amount:        models.DecimalValue{Decimal: amount},
 		},
 	}
 
@@ -338,7 +345,7 @@ func (s *ledgerService) Transfer(ctx context.Context, req *TransferRequest) (*Tr
 	}
 
 	return &TransferResponse{
-		Amount:        req.Amount,
+		Amount:        amount.String(),
 		FromAccountID: req.FromAccountID,
 		ToAccountID:   req.ToAccountID,
 		TransactionID: transaction.ID,
@@ -367,7 +374,9 @@ func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*
 	*/
 	logger := log.GetLoggerInstanceFromContext(ctx, s.logger)
 
-	if req.Amount <= 0 {
+	amount := decimal.NewFromFloat(req.Amount)
+
+	if amount.LessThanOrEqual(decimal.Zero) {
 		logger.Error("Withdrawal amount is less than or equal to zero")
 		return nil, errors.NewInvalidRequestError("Invalid withdrawal amount", nil)
 	}
@@ -402,13 +411,13 @@ func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*
 		return nil, err
 	}
 
-	if balance < req.Amount {
+	if balance.LessThan(amount) {
 		logger.Error("Insufficient account balance")
 		return nil, errors.NewForbiddenError("Insufficient account balance", nil)
 	}
 
 	metadata := models.TransactionMetadata{
-		"amount":     req.Amount,
+		"amount":     amount.String(),
 		"account_id": req.AccountID,
 	}
 
@@ -434,13 +443,13 @@ func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*
 			TransactionID: transaction.ID,
 			AccountID:     req.AccountID,
 			EntryType:     models.LedgerEntryTypeDebit,
-			Amount:        req.Amount,
+			Amount:        models.DecimalValue{Decimal: amount},
 		},
 		{
 			TransactionID: transaction.ID,
 			AccountID:     models.SystemExternalAccountID,
 			EntryType:     models.LedgerEntryTypeCredit,
-			Amount:        req.Amount,
+			Amount:        models.DecimalValue{Decimal: amount},
 		},
 	}
 
@@ -466,7 +475,7 @@ func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*
 		logger.Error("failed to read the deposit transaction from the db", "error", err)
 		return &WithdrawalResponse{
 			AccountID:   req.AccountID,
-			Amount:      req.Amount,
+			Amount:      amount.String(),
 			CompletedAt: time.Now(),
 			Status:      models.TransactionStatusCompleted,
 		}, nil
@@ -474,7 +483,7 @@ func (s *ledgerService) Withdraw(ctx context.Context, req *WithdrawalRequest) (*
 
 	return &WithdrawalResponse{
 		AccountID:   req.AccountID,
-		Amount:      req.Amount,
+		Amount:      amount.String(),
 		Status:      result.Status,
 		CompletedAt: *result.CompletedAt,
 	}, nil

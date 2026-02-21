@@ -5,11 +5,12 @@ import (
 
 	"github.com/akeren/go-api-foundry/internal/models"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 type AccountBalanceResponse struct {
 	AccountID uuid.UUID `json:"account_id"`
-	Balance   float64   `json:"balance"`
+	Balance   string    `json:"balance"`
 }
 
 type DepositRequest struct {
@@ -19,11 +20,12 @@ type DepositRequest struct {
 }
 
 type DepositResponse struct {
+	AccountID       uuid.UUID                `json:"account_id"`
+	Amount          decimal.Decimal          `json:"amount"`
+	CompletedAt     *time.Time               `json:"completed_at,omitempty"`
 	TransactionID   uuid.UUID                `json:"id"`
 	TransactionType models.TransactionType   `json:"transaction_type"`
 	Status          models.TransactionStatus `json:"status"`
-	Amount          float64                  `json:"amount"`
-	CompletedAt     *time.Time               `json:"completed_at,omitempty"`
 }
 
 type TransactionHistoryRequest struct {
@@ -46,7 +48,7 @@ type TransferRequest struct {
 }
 
 type TransferResponse struct {
-	Amount        float64   `json:"amount"`
+	Amount        string    `json:"amount"`
 	FromAccountID uuid.UUID `json:"from_account_uid"`
 	ToAccountID   uuid.UUID `json:"to_account_id"`
 	TransactionID uuid.UUID `json:"transaction_id"`
@@ -60,7 +62,7 @@ type WithdrawalRequest struct {
 
 type WithdrawalResponse struct {
 	AccountID   uuid.UUID
-	Amount      float64
+	Amount      string
 	CompletedAt time.Time
 	Status      models.TransactionStatus
 }

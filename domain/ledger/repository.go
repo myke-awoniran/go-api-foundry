@@ -4,23 +4,37 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/akeren/go-api-foundry/internal/models"
 	apperrors "github.com/akeren/go-api-foundry/pkg/errors"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
 type LedgerEntryRepository interface {
 	BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB
 	CreateLedgerEntries(ctx context.Context, tx *gorm.DB, entries *[]models.LedgerEntry) error
-	GetAccountBalance(ctx context.Context, accountID uuid.UUID) (float64, error)
-	GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error)
+	GetAccountBalance(ctx context.Context, accountID uuid.UUID) (decimal.Decimal, error)
+	GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (decimal.Decimal, error)
 }
 
 type ledgerEntryRepository struct {
+	db *gorm.DB
+}
+
+type TransactionRepository interface {
+	BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB
+	CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
+	CreateTransaction(ctx context.Context, transaction *models.Transaction) (*models.Transaction, error)
+	CreateTransactionInTX(ctx context.Context, tx *gorm.DB, transaction *models.Transaction) (*models.Transaction, error)
+	FindTransactionByID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error)
+	FindTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (*models.Transaction, error)
+	FindTransactionsByAccountID(ctx context.Context, accountID uuid.UUID) (*[]models.Transaction, error)
+}
+
+type transactionRepository struct {
 	db *gorm.DB
 }
 
@@ -43,23 +57,24 @@ func (repo *ledgerEntryRepository) CreateLedgerEntries(ctx context.Context, tx *
 		return apperrors.NewForbiddenError("No entries to create", nil)
 	}
 
-	var totalCredits, totalDebits float64
+	totalCredits := decimal.Zero
+	totalDebits := decimal.Zero
 
 	for _, entry := range *entries {
-		amount := entry.Amount
-		if amount < 0 {
+		amount := entry.Amount.Decimal
+		if amount.LessThan(decimal.Zero) {
 			return apperrors.NewInvalidRequestError("An entry has a negative amount", nil)
 		}
 
 		switch entry.EntryType {
 		case models.LedgerEntryTypeCredit:
-			totalCredits += amount
+			totalCredits = totalCredits.Add(amount)
 		case models.LedgerEntryTypeDebit:
-			totalDebits += amount
+			totalDebits = totalDebits.Add(amount)
 		}
 	}
 
-	if totalCredits != totalDebits {
+	if !totalCredits.Equal(totalDebits) {
 		return apperrors.NewConflictError("Total credits and debits do not match", nil)
 	}
 
@@ -70,7 +85,7 @@ func (repo *ledgerEntryRepository) CreateLedgerEntries(ctx context.Context, tx *
 	return nil
 }
 
-func (repo *ledgerEntryRepository) GetAccountBalance(ctx context.Context, accountID uuid.UUID) (float64, error) {
+func (repo *ledgerEntryRepository) GetAccountBalance(ctx context.Context, accountID uuid.UUID) (decimal.Decimal, error) {
 	var result struct {
 		Balance string `gorm:"name:balance"`
 	}
@@ -85,18 +100,18 @@ func (repo *ledgerEntryRepository) GetAccountBalance(ctx context.Context, accoun
 	), 0) as balance FROM ledger_entries WHERE account_id = ?
 	`, accountID).Scan(&result).Error
 	if err != nil {
-		return 0, apperrors.NewDatabaseError("Failed to get account balance", err)
+		return decimal.Zero, apperrors.NewDatabaseError("Failed to get account balance", err)
 	}
 
-	balance, err := strconv.ParseFloat(result.Balance, 64)
+	balance, err := decimal.NewFromString(result.Balance)
 	if err != nil {
-		return 0, apperrors.NewDatabaseError("Failed to convert balance to float", err)
+		return decimal.Zero, apperrors.NewDatabaseError("Failed to convert balance to decimal", nil)
 	}
 
 	return balance, nil
 }
 
-func (repo *ledgerEntryRepository) GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (float64, error) {
+func (repo *ledgerEntryRepository) GetAccountBalanceInTX(ctx context.Context, trx *gorm.DB, accountID uuid.UUID) (decimal.Decimal, error) {
 	var result struct {
 		Balance string `gorm:"name:balance"`
 	}
@@ -111,29 +126,15 @@ func (repo *ledgerEntryRepository) GetAccountBalanceInTX(ctx context.Context, tr
 	), 0) as balance FROM ledger_entries WHERE account_id = ?
 	`, accountID).Scan(&result).Error
 	if err != nil {
-		return 0, apperrors.NewDatabaseError("Failed to get account balance", err)
+		return decimal.Zero, apperrors.NewDatabaseError("Failed to get account balance", err)
 	}
 
-	balance, err := strconv.ParseFloat(result.Balance, 64)
+	balance, err := decimal.NewFromString(result.Balance)
 	if err != nil {
-		return 0, apperrors.NewDatabaseError("Failed to convert balance to float", err)
+		return decimal.Zero, apperrors.NewDatabaseError("Failed to convert balance to decimal", nil)
 	}
 
 	return balance, nil
-}
-
-type TransactionRepository interface {
-	BeginTrx(ctx context.Context, isSerializable bool) *gorm.DB
-	CompleteTransaction(ctx context.Context, tx *gorm.DB, txID uuid.UUID) error
-	CreateTransaction(ctx context.Context, transaction *models.Transaction) (*models.Transaction, error)
-	CreateTransactionInTX(ctx context.Context, tx *gorm.DB, transaction *models.Transaction) (*models.Transaction, error)
-	FindTransactionByID(ctx context.Context, txID uuid.UUID) (*models.Transaction, error)
-	FindTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (*models.Transaction, error)
-	FindTransactionsByAccountID(ctx context.Context, accountID uuid.UUID) (*[]models.Transaction, error)
-}
-
-type transactionRepository struct {
-	db *gorm.DB
 }
 
 func NewTransactionRepository(db *gorm.DB) TransactionRepository {
