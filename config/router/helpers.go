@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/akeren/go-api-foundry/internal/log"
+	"github.com/google/uuid"
 )
 
 func GetLogger(ctx *RequestContext) *log.Logger {
@@ -102,4 +103,36 @@ func ParseIDParam(ctx *RequestContext, paramName string) (uint, *ServiceResult) 
 	}
 
 	return uint(id), nil
+}
+
+func ParseUUIDParam(ctx *RequestContext, paramName string) (uuid.UUID, *ServiceResult) {
+	logger := GetLogger(ctx)
+
+	uuidParam := ctx.Param(paramName)
+	id, err := uuid.Parse(uuidParam)
+
+	if err != nil {
+		logger.Error("Invalid UUID parameter", "param", paramName, "value", uuidParam, "error", err)
+		return uuid.Nil, BadRequestResult("Invalid UUID parameter", nil)
+	}
+
+	return id, nil
+}
+
+func ParseIntQuery(ctx *RequestContext, queryName string) (int, *ServiceResult) {
+	logger := GetLogger(ctx)
+
+	intParam, exists := ctx.GetQuery(queryName)
+	if !exists {
+		logger.Error("Invalid query param", "queryParam", queryName)
+		return 0, BadRequestResult("Invalid query param", nil)
+	}
+
+	intValue, err := strconv.Atoi(intParam)
+	if err != nil {
+		logger.Error("Failed to convert query param to int", "queryParam", queryName, "value", intParam, "error", err)
+		return 0, BadRequestResult("Invalid query parameter", nil)
+	}
+
+	return intValue, nil
 }
